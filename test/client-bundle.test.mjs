@@ -151,8 +151,10 @@ ok("apply registers the dock and settings slots with unique ids", () => {
   assert.equal(scope.namespace, "usage-balance-meter");
 });
 
-ok("bundle does not rely on React 18-only APIs (DSH vendor bundle ships React 17)", () => {
-  assert.ok(!source.includes("React.useSyncExternalStore"), "bundle source avoids the React 18-only call");
+ok("bundle consumes react as the loader seed word (direct object, no interop wrap)", () => {
+  assert.ok(!source.includes("React.default"), "no React.default indirection (loader seed is a plain object)");
+  assert.ok(!source.includes("React.useSyncExternalStore"), "no React 18-only call (vendor bundle ships React 17)");
+  assert.ok(!source.includes("__toESM(require"), "no __toESM wrapping of the react require");
 });
 
 console.log(`\nAll ${passed} client-bundle checks passed.`);
