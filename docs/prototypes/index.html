@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-usage-balance-meter · UI 原型选型</title>
+<style>
+  body { margin:0; background:#141418; color:#e8e8ee; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; padding:32px 20px; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { color:#9a9aa6; font-size:13px; margin:0 0 24px; line-height:1.7; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; max-width:1080px; }
+  .card { background:#1c1c22; border:1px solid #33333d; border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .card .title { font-size:15px; font-weight:600; }
+  .card .desc { font-size:12.5px; color:#9a9aa6; line-height:1.7; min-height:52px; }
+  .card .tags { display:flex; gap:6px; flex-wrap:wrap; }
+  .card .tag { font-size:11px; color:#9a9aa6; border:1px solid #33333d; border-radius:999px; padding:2px 8px; }
+  .card a { display:inline-block; margin-top:auto; text-align:center; background:#2f7fe0; color:#fff; text-decoration:none; border-radius:8px; padding:8px 0; font-size:13px; }
+  .card a:hover { opacity:.9; }
+  .note { max-width:1080px; margin-top:20px; font-size:12px; color:#9a9aa6; line-height:1.8; border-top:1px solid #2a2a33; padding-top:14px; }
+  code { background:#212128; padding:1px 6px; border-radius:5px; font-size:12px; }
+</style>
+</head>
+<body>
+  <h1>🎨 dsh-usage-balance-meter — 输入框下方显示行 · UI 原型选型</h1>
+  <p class="sub">
+    4 款设计方案，每款都可在页面里切换 <b>余额模式（¥41.70）</b> / <b>用量模式（$0.45）</b> 与 <b>高峰/空闲</b> 状态预览，
+    并支持深/浅色主题切换。选定后会把对应样式实现到插件 <code>lib/client.js</code> 的
+    <code>conversation.composer.dock</code> 槽位中。
+  </p>
+
+  <div class="grid">
+    <div class="card">
+      <div class="title">v1 · 极简文字行</div>
+      <div class="desc">现状的精细化版本：一行纯文字、中点分隔、等宽数字；高峰时整行文字转琥珀色。零背景零边框，视觉最克制，不打扰对话。</div>
+      <div class="tags"><span class="tag">极简</span><span class="tag">低干扰</span><span class="tag">1 行</span></div>
+      <a href="v1-minimal-line.html" target="_blank">预览 v1 →</a>
+    </div>
+    <div class="card">
+      <div class="title">v2 · 彩色胶囊徽章</div>
+      <div class="desc">每个指标一枚圆角胶囊：余额绿 / 用量蓝、费用蓝、token 灰、峰谷琥珀。带小图标，信息一眼分组，颜色承担语义。</div>
+      <div class="tags"><span class="tag">彩色</span><span class="tag">徽章</span><span class="tag">1 行</span></div>
+      <a href="v2-pill-badges.html" target="_blank">预览 v2 →</a>
+    </div>
+    <div class="card">
+      <div class="title">v3 · 轻量信息卡</div>
+      <div class="desc">一行圆角卡片，三栏：余额/用量 ｜ 会话费用（含 token 副行）｜ 峰谷时段标签。小号标签 + 加粗数值，结构清晰，hover 有提示。</div>
+      <div class="tags"><span class="tag">卡片</span><span class="tag">三栏</span><span class="tag">1 行</span></div>
+      <a href="v3-info-card.html" target="_blank">预览 v3 →</a>
+    </div>
+    <div class="card">
+      <div class="title">v4 · 双行仪表</div>
+      <div class="desc">两行紧凑仪表：第一行余额/费用等宽数字 + 峰谷芯片，第二行 token 明细右对齐。信息密度最高，适合常驻桌面小窗。</div>
+      <div class="tags"><span class="tag">仪表</span><span class="tag">信息密集</span><span class="tag">2 行</span></div>
+      <a href="v4-dashboard.html" target="_blank">预览 v4 →</a>
+    </div>
+  </div>
+
+  <p class="note">
+    数据为示意：余额 ¥41.70（官方 /user/balance 实测基准）、用量 $0.45（代理 /v1/dashboard/billing/usage 实测 44.549 分）、
+    费用 ¥0.0421、token in 1.2k · out 3.4k（本会话示意值）。每个原型页底部可切换数据模式、峰谷状态与深/浅主题。
+  </p>
+</body>
+</html>

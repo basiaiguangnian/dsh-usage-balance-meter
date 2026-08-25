@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 v2 · 彩色胶囊徽章</title>
+<style>
+  :root, [data-theme="dark"] {
+    --bg:#141418; --panel:#1c1c22; --card:#212128; --border:#33333d; --border-soft:#2a2a33;
+    --text:#e8e8ee; --muted:#9a9aa6; --amber:#f0a93b; --amber-soft:rgba(240,169,59,.16);
+    --green:#34c759; --green-soft:rgba(52,199,89,.13); --green-brd:rgba(52,199,89,.4);
+    --blue:#4a9eff; --blue-soft:rgba(74,158,255,.13); --blue-brd:rgba(74,158,255,.4);
+    --gray:#7a7a86; --gray-soft:rgba(150,150,160,.12); --gray-brd:rgba(150,150,160,.28);
+  }
+  [data-theme="light"] {
+    --bg:#f5f5f7; --panel:#ffffff; --card:#ffffff; --border:#e2e2e8; --border-soft:#ececf1;
+    --text:#1d1d23; --muted:#6f6f7a; --amber:#b97c16; --amber-soft:rgba(185,124,22,.13);
+    --green:#1f9d49; --green-soft:rgba(31,157,73,.1); --green-brd:rgba(31,157,73,.35);
+    --blue:#2f7fe0; --blue-soft:rgba(47,127,224,.1); --blue-brd:rgba(47,127,224,.35);
+    --gray:#8a8a94; --gray-soft:rgba(130,130,140,.1); --gray-brd:rgba(130,130,140,.25);
+  }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; transition:background .2s,color .2s; }
+  .app { max-width:760px; margin:24px auto; border:1px solid var(--border); border-radius:16px; background:var(--panel); overflow:hidden; box-shadow:0 8px 30px rgba(0,0,0,.35); }
+  .app-head { display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--border); font-size:13px; color:var(--muted); }
+  .app-head .dot { width:10px; height:10px; border-radius:50%; background:var(--green); }
+  .chat { padding:18px 16px 8px; display:flex; flex-direction:column; gap:10px; min-height:130px; }
+  .msg { max-width:78%; padding:8px 12px; border-radius:12px; font-size:13px; line-height:1.6; }
+  .msg.user { align-self:flex-end; background:var(--blue); color:#fff; opacity:.92; }
+  .msg.bot { align-self:flex-start; background:var(--card); border:1px solid var(--border-soft); }
+  .composer-zone { padding:8px 14px 14px; border-top:1px solid var(--border-soft); }
+  .composer { display:flex; align-items:center; gap:10px; background:var(--card); border:1px solid var(--border); border-radius:14px; padding:10px 12px; }
+  .composer .ph { flex:1; color:var(--muted); font-size:13px; }
+  .composer .send { width:30px; height:30px; border-radius:50%; background:var(--blue); display:flex; align-items:center; justify-content:center; color:#fff; font-size:14px; }
+  .dock-zone { margin-top:8px; min-height:30px; display:flex; align-items:center; }
+
+  /* ===== v2 彩色胶囊徽章 ===== */
+  .dock-v2 { display:inline-flex; align-items:center; gap:6px; font-size:12px; user-select:none; flex-wrap:wrap; }
+  .pill { display:inline-flex; align-items:center; gap:5px; padding:3px 11px; border-radius:999px; border:1px solid var(--gray-brd); background:var(--gray-soft); color:var(--text); font-variant-numeric:tabular-nums; }
+  .pill .ic { font-size:11px; line-height:1; opacity:.9; }
+  .pill .val { font-weight:600; }
+  .pill.balance { border-color:var(--green-brd); background:var(--green-soft); }
+  .pill.balance .ic { color:var(--green); }
+  .pill.usage { border-color:var(--blue-brd); background:var(--blue-soft); }
+  .pill.usage .ic { color:var(--blue); }
+  .pill.cost { border-color:var(--blue-brd); background:var(--blue-soft); }
+  .pill.cost .ic { color:var(--blue); }
+  .pill.tokens .ic { color:var(--gray); }
+  .pill.peak { border-color:var(--amber-soft); background:var(--amber-soft); color:var(--amber); }
+  .pill.peak .ic { color:var(--amber); }
+
+  .controls { max-width:760px; margin:14px auto 48px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px; color:var(--muted); }
+  .controls b { font-weight:500; margin-right:2px; }
+  .controls button { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:5px 12px; font-size:12px; cursor:pointer; font-family:inherit; }
+  .controls button.on { border-color:var(--blue); color:var(--blue); }
+</style>
+</head>
+<body data-theme="dark">
+  <div class="app">
+    <header class="app-head"><span class="dot"></span> DeepSeek Harness · 会话「未命名」 · 模型 deepseek-v4-flash</header>
+    <main class="chat">
+      <div class="msg bot">你好，今天想让我帮你做点什么？</div>
+      <div class="msg user">帮我看一下这个插件的费用显示原型设计。</div>
+      <div class="msg bot">好的，下面是输入框下方显示行的设计方案 v2 —— 彩色胶囊徽章。</div>
+    </main>
+    <footer class="composer-zone">
+      <div class="composer"><div class="ph">发消息，输入 @ 调用工具…</div><div class="send">➤</div></div>
+      <div class="dock-zone"><div id="dock" class="dock-v2"></div></div>
+    </footer>
+  </div>
+
+  <div class="controls">
+    <b>数据源：</b>
+    <button id="btn-balance" class="on">余额 ¥41.70</button>
+    <button id="btn-usage">用量 $0.45</button>
+    <b style="margin-left:12px">时段：</b>
+    <button id="btn-peak" class="on">高峰</button>
+    <button id="btn-off">空闲</button>
+    <b style="margin-left:12px">主题：</b>
+    <button id="btn-theme">切到浅色</button>
+  </div>
+
+<script>
+  var state = { mode: "balance", peak: true };
+  var DATA = {
+    balance: { cls: "balance", ic: "¥", value: "41.70", label: "余额" },
+    usage:   { cls: "usage",  ic: "$", value: "0.45",  label: "已用" }
+  };
+  function render() {
+    var d = DATA[state.mode];
+    var peakHtml = state.peak
+      ? '<span class="pill peak"><span class="ic">◉</span>高峰时段</span>'
+      : '<span class="pill tokens"><span class="ic">◯</span>空闲时段</span>';
+    document.getElementById("dock").innerHTML =
+      '<span class="pill ' + d.cls + '"><span class="ic">' + d.ic + '</span>' + d.label + ' <span class="val">' + d.value + '</span></span>' +
+      '<span class="pill cost"><span class="ic">Σ</span>费用 <span class="val">¥0.0421</span></span>' +
+      '<span class="pill tokens"><span class="ic">⇄</span>in 1.2k · out 3.4k</span>' +
+      peakHtml;
+  }
+  document.getElementById("btn-balance").onclick = function () { state.mode = "balance"; syncMode(); };
+  document.getElementById("btn-usage").onclick = function () { state.mode = "usage"; syncMode(); };
+  function syncMode() {
+    document.getElementById("btn-balance").classList.toggle("on", state.mode === "balance");
+    document.getElementById("btn-usage").classList.toggle("on", state.mode === "usage");
+    render();
+  }
+  document.getElementById("btn-peak").onclick = function () { state.peak = true; syncPeak(); };
+  document.getElementById("btn-off").onclick = function () { state.peak = false; syncPeak(); };
+  function syncPeak() {
+    document.getElementById("btn-peak").classList.toggle("on", state.peak);
+    document.getElementById("btn-off").classList.toggle("on", !state.peak);
+    render();
+  }
+  document.getElementById("btn-theme").onclick = function () {
+    var dark = document.body.getAttribute("data-theme") !== "light";
+    document.body.setAttribute("data-theme", dark ? "light" : "dark");
+    this.textContent = dark ? "切到深色" : "切到浅色";
+  };
+  render();
+</script>
+</body>
+</html>

@@ -18,7 +18,7 @@ import { createUsageBalanceProjection, normalizeConfig } from "../lib/index.js";
 
 let passed = 0;
 async function ok(label, fn) {
-  fn();
+  await fn();
   passed += 1;
   console.log(`ok - ${label}`);
 }
@@ -94,8 +94,11 @@ function event(type, data, time) {
 function makeEnv(overrides) {
   return {
     getPrices: () => mergePrices(overrides?.priceOverrides ?? {}),
-    getBalance: () => overrides?.balance ?? { status: "ok", total: 41.7, currency: "CNY", fetchedAt: 1 },
-    resolveCurrency: () => overrides?.currency === "USD" ? "USD" : "CNY"
+    getBalance: () => overrides?.balance ?? { status: "ok", total: 41.7, currency: "CNY", fetchedAt: 1, mode: "balance" },
+    resolveCurrency: () => overrides?.currency === "USD" ? "USD" : "CNY",
+    getThirdPartyPrices: () => overrides?.thirdPartyPrices ?? {},
+    getProvider: (providerId) => overrides?.providers?.[providerId] ?? null,
+    getDefaultProviderId: () => overrides?.defaultProviderId ?? null
   };
 }
 
@@ -106,7 +109,25 @@ await ok("normalizeConfig defaults", () => {
   assert.equal(cfg.showPeak, true);
   assert.equal(cfg.refreshInterval, 60);
   assert.equal(cfg.currency, "auto");
+  assert.equal(cfg.balanceMode, "balance");
+  assert.equal(cfg.balanceBaseUrl, "");
   assert.deepEqual(cfg.priceOverrides, {});
+  assert.deepEqual(cfg.thirdPartyPrices, {});
+});
+
+await ok("normalizeConfig resolves balance source fields", () => {
+  const cfg = normalizeConfig({ balanceMode: "usage", balanceBaseUrl: " https://ai.ideatech.info/ " });
+  assert.equal(cfg.balanceMode, "usage");
+  assert.equal(cfg.balanceBaseUrl, "https://ai.ideatech.info");
+  assert.equal(normalizeConfig({ balanceMode: "whatever" }).balanceMode, "balance");
+});
+
+await ok("normalizeConfig carries third-party prices through", () => {
+  const cfg = normalizeConfig({
+    thirdPartyPrices: { "deepseek-v4-flash": { cacheReadPerM: 0.5, inputPerM: 5, outputPerM: 15 } }
+  });
+  assert.equal(cfg.thirdPartyPrices["deepseek-v4-flash"].inputPerM, 5);
+  assert.deepEqual(normalizeConfig({ thirdPartyPrices: null }).thirdPartyPrices, {});
 });
 
 await ok("fold: usage attributed to peak/off-peak windows and replaced per step", () => {
@@ -200,6 +221,125 @@ await ok("apply returns same reference for unrelated events (zero downstream wor
   assert.equal(next, state);
 });
 
+// ---------------------------------------------------------------------------
+// Provider-aware view (harness linkage): official vs third-party cost modes.
+// ---------------------------------------------------------------------------
+const OFFICIAL_PROVIDER = { id: "deepseek", baseURL: "https://api.deepseek.com/v1", official: true };
+const PROXY_PROVIDER = { id: "idea-ds", baseURL: "https://ai.ideatech.info/v1", official: false };
+
+await ok("view: official provider resolves base URL and official cost mode", () => {
+  const unit = createUsageBalanceProjection(makeEnv({ providers: { deepseek: OFFICIAL_PROVIDER } }));
+  let state = unit.init();
+  state = unit.apply(state, event("request/header", { header: { config: { provider: "deepseek", model: "deepseek-v4-flash" } }, reason: "initial" }, MON_1000_BJ));
+  state = unit.apply(state, event("assistant/message", { turn: 1, step: 1, message: {}, usage: { inputTokens: 1000, outputTokens: 0 } }, MON_1000_BJ));
+  const view = unit.wire.view(state);
+  assert.equal(view.provider.id, "deepseek");
+  assert.equal(view.provider.baseURL, "https://api.deepseek.com/v1");
+  assert.equal(view.provider.official, true);
+  assert.equal(view.costMode, "official");
+  assert.ok(Math.abs(view.totalCost - 0.003) < 1e-12, "official peak cost 1000*3/1e6");
+});
+
+await ok("view: third-party without configured prices shows usage mode (cost zeroed)", () => {
+  const unit = createUsageBalanceProjection(makeEnv({ providers: { "idea-ds": PROXY_PROVIDER } }));
+  let state = unit.init();
+  state = unit.apply(state, event("request/header", { header: { config: { provider: "idea-ds", model: "deepseek-v4-flash" } }, reason: "initial" }, MON_1000_BJ));
+  state = unit.apply(state, event("assistant/message", { turn: 1, step: 1, message: {}, usage: { inputTokens: 1000, outputTokens: 500 } }, MON_1000_BJ));
+  const view = unit.wire.view(state);
+  assert.equal(view.provider.official, false);
+  assert.equal(view.costMode, "third-party-usage");
+  assert.equal(view.totalCost, 0, "no invented cost without configured prices");
+  assert.equal(view.tokens.uncachedInputTokens, 1000);
+  assert.equal(view.tokens.outputTokens, 500);
+});
+
+await ok("view: third-party with configured flat prices bills flat (no peak halving)", () => {
+  const unit = createUsageBalanceProjection(makeEnv({
+    providers: { "idea-ds": PROXY_PROVIDER },
+    thirdPartyPrices: { "deepseek-v4-flash": { cacheReadPerM: 0.5, inputPerM: 5, outputPerM: 15 } }
+  }));
+  let state = unit.init();
+  state = unit.apply(state, event("request/header", { header: { config: { provider: "idea-ds", model: "deepseek-v4-flash" } }, reason: "initial" }, MON_1000_BJ));
+  state = unit.apply(state, event("assistant/message", { turn: 1, step: 1, message: {}, usage: { inputTokens: 100, outputTokens: 50 } }, MON_1000_BJ)); // peak
+  state = unit.apply(state, event("assistant/message", { turn: 1, step: 2, message: {}, usage: { inputTokens: 200, outputTokens: 300 } }, MON_1300_BJ)); // off-peak
+  const view = unit.wire.view(state);
+  assert.equal(view.costMode, "third-party-priced");
+  // Flat: (100*5 + 50*15) + (200*5 + 300*15) all at full price, no halving.
+  const expected = (500 + 750 + 1000 + 4500) / 1e6;
+  assert.ok(Math.abs(view.totalCost - expected) < 1e-12, `flat cost ${view.totalCost} vs ${expected}`);
+});
+
+await ok("view: provider falls back to the harness default route before any request", () => {
+  const unit = createUsageBalanceProjection(makeEnv({
+    providers: { "idea-ds": PROXY_PROVIDER },
+    defaultProviderId: "idea-ds"
+  }));
+  const view = unit.wire.view(unit.init());
+  assert.equal(view.provider.id, "idea-ds");
+  assert.equal(view.provider.official, false);
+  assert.equal(view.costMode, "third-party-usage");
+  assert.equal(view.totalCost, 0);
+});
+
+await ok("view: unresolvable provider keeps official behavior (backwards compatible)", () => {
+  const unit = createUsageBalanceProjection(makeEnv({})); // no getProvider entries
+  let state = unit.init();
+  state = unit.apply(state, event("request/header", { header: { config: { provider: "deepseek", model: "deepseek-v4-flash" } }, reason: "initial" }, MON_1000_BJ));
+  state = unit.apply(state, event("assistant/message", { turn: 1, step: 1, message: {}, usage: { inputTokens: 1000, outputTokens: 0 } }, MON_1000_BJ));
+  const view = unit.wire.view(state);
+  assert.equal(view.provider, null);
+  assert.equal(view.costMode, "official");
+  assert.ok(Math.abs(view.totalCost - 0.003) < 1e-12);
+});
+
+// ---------------------------------------------------------------------------
+// Harness linkage helpers (lib/harness.js).
+// ---------------------------------------------------------------------------
+await ok("harness: isOfficialBaseUrl only matches the official host", async () => {
+  const { isOfficialBaseUrl, OFFICIAL_HOST } = await import("../lib/harness.js");
+  assert.equal(isOfficialBaseUrl("https://api.deepseek.com/v1"), true);
+  assert.equal(isOfficialBaseUrl("https://api.deepseek.com"), true);
+  assert.equal(isOfficialBaseUrl("https://ai.ideatech.info/v1"), false);
+  assert.equal(isOfficialBaseUrl(""), false);
+  assert.equal(isOfficialBaseUrl(null), false);
+  assert.equal(OFFICIAL_HOST, "api.deepseek.com");
+});
+
+await ok("harness: resolveProviderInfo reads llm-pi-ai providers from the settings service", async () => {
+  const { resolveProviderInfo } = await import("../lib/harness.js");
+  const settings = {
+    get: (ns) => ns === "llm-pi-ai"
+      ? { providers: { "idea-ds": { baseURL: "https://ai.ideatech.info/v1" } } }
+      : void 0
+  };
+  const proxy = resolveProviderInfo(settings, "idea-ds");
+  assert.equal(proxy.baseURL, "https://ai.ideatech.info/v1");
+  assert.equal(proxy.official, false);
+  const official = resolveProviderInfo(settings, "deepseek");
+  assert.equal(official.baseURL, "https://api.deepseek.com/v1", "builtin deepseek route falls back to the official default");
+  assert.equal(official.official, true);
+  assert.equal(resolveProviderInfo(settings, ""), null);
+  assert.equal(resolveProviderInfo(void 0, "idea-ds"), null);
+});
+
+await ok("harness: defaultProviderId reads the agent-default-model route", async () => {
+  const { defaultProviderId } = await import("../lib/harness.js");
+  const settings = { get: (ns) => ns === "agent-default-model" ? { provider: "idea-ds", model: "deepseek-v4-flash" } : void 0 };
+  assert.equal(defaultProviderId(settings), "idea-ds");
+  assert.equal(defaultProviderId({ get: () => void 0 }), null);
+});
+
+await ok("harness: resolveThirdPartyPrice has no builtin fallback (unconfigured = null)", async () => {
+  const { resolveThirdPartyPrice } = await import("../lib/harness.js");
+  const table = { "deepseek-v4-flash": { cacheReadPerM: 0.5, inputPerM: 5, outputPerM: 15 } };
+  assert.equal(resolveThirdPartyPrice(table, "idea-ds/deepseek-v4-flash").inputPerM, 5);
+  assert.equal(resolveThirdPartyPrice(table, "deepseek-v4-flash").inputPerM, 5);
+  assert.equal(resolveThirdPartyPrice(table, "deepseek-v4-pro"), null, "unconfigured model must not fall back to builtins");
+  assert.equal(resolveThirdPartyPrice(table, "unknown/model"), null);
+  assert.equal(resolveThirdPartyPrice({}, "deepseek-v4-flash"), null);
+  assert.equal(resolveThirdPartyPrice(null, "deepseek-v4-flash"), null);
+});
+
 await ok("fold: identical re-reported usage for the same step is a no-op", () => {
   const unit = createUsageBalanceProjection(makeEnv({}));
   let state = unit.init();
@@ -247,7 +387,10 @@ await ok("Config schema resolves defaults for an empty section", async () => {
   assert.equal(resolved.showBalance, true);
   assert.equal(resolved.refreshInterval, 60);
   assert.equal(resolved.currency, "auto");
+  assert.equal(resolved.balanceMode, "balance");
+  assert.equal(resolved.balanceBaseUrl, "");
   assert.deepEqual(resolved.priceOverrides, {});
+  assert.deepEqual(resolved.thirdPartyPrices, {});
 });
 await ok("Config schema resolves a full user section", async () => {
   const { Config, inject } = await import("../lib/index.js");
@@ -256,17 +399,25 @@ await ok("Config schema resolves a full user section", async () => {
     showBalance: false,
     refreshInterval: 120,
     currency: "USD",
-    priceOverrides: { "deepseek-v4-flash": { inputPerM: 5 } }
+    balanceMode: "usage",
+    balanceBaseUrl: "https://ai.ideatech.info",
+    priceOverrides: { "deepseek-v4-flash": { inputPerM: 5 } },
+    thirdPartyPrices: { "deepseek-v4-flash": { inputPerM: 7 } }
   });
   assert.equal(resolved.showBalance, false);
   assert.equal(resolved.refreshInterval, 120);
   assert.equal(resolved.currency, "USD");
+  assert.equal(resolved.balanceMode, "usage");
+  assert.equal(resolved.balanceBaseUrl, "https://ai.ideatech.info");
   assert.equal(resolved.priceOverrides["deepseek-v4-flash"].inputPerM, 5);
+  assert.equal(resolved.thirdPartyPrices["deepseek-v4-flash"].inputPerM, 7);
 });
 
 // ---------------------------------------------------------------------------
 // Balance service state machine (stubbed fetch).
 // ---------------------------------------------------------------------------
+const balanceTarget = () => ({ mode: "balance", baseUrl: "https://api.deepseek.com" });
+
 await ok("balance: ok / failed / missing-key states via stubbed fetch", async () => {
   const { BalanceService } = await import("../lib/balance.js");
 
@@ -279,13 +430,14 @@ await ok("balance: ok / failed / missing-key states via stubbed fetch", async ()
       json: async () => ({ is_available: true, balance_infos: [{ currency: "CNY", total_balance: "41.70" }] })
     });
     process.env.DEEPSEEK_API_KEY = "sk-test";
-    const service = new BalanceService({ get: () => void 0 }, () => 60000);
+    const service = new BalanceService({ get: () => void 0 }, () => 60000, balanceTarget);
     await service.refresh();
     assert.equal(service.snapshot().status, "ok");
     assert.equal(service.snapshot().total, 41.7);
     assert.equal(service.snapshot().currency, "CNY");
+    assert.equal(service.snapshot().mode, "balance");
 
-    // failed path (HTTP error after retries 鈥?stub always fails fast)
+    // failed path (HTTP error after retries — stub always fails fast)
     globalThis.fetch = async () => ({ ok: false, status: 401 });
     await service.refresh();
     assert.equal(service.snapshot().status, "failed");
@@ -293,13 +445,64 @@ await ok("balance: ok / failed / missing-key states via stubbed fetch", async ()
 
     // missing-key path
     delete process.env.DEEPSEEK_API_KEY;
-    const noKey = new BalanceService({ get: () => void 0 }, () => 60000);
+    const noKey = new BalanceService({ get: () => void 0 }, () => 60000, balanceTarget);
     await noKey.refresh();
     assert.equal(noKey.snapshot().status, "missing-key");
 
     // loading initial snapshot
-    const fresh = new BalanceService({ get: () => void 0 }, () => 60000);
+    const fresh = new BalanceService({ get: () => void 0 }, () => 60000, balanceTarget);
     assert.equal(fresh.snapshot().status, "loading");
+    assert.equal(fresh.snapshot().mode, "balance");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalEnv === void 0) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalEnv;
+  }
+});
+
+await ok("balance: usage mode parses total_usage cents as USD and hits the configured base URL", async () => {
+  const { BalanceService, DEFAULT_BASE_URL, USAGE_CENTS_TO_UNIT } = await import("../lib/balance.js");
+
+  const originalFetch = globalThis.fetch;
+  const originalEnv = process.env.DEEPSEEK_API_KEY;
+  try {
+    const requested = [];
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      return { ok: true, json: async () => ({ object: "list", total_usage: 44.549 }) };
+    };
+    process.env.DEEPSEEK_API_KEY = "sk-proxy";
+    const service = new BalanceService({ get: () => void 0 }, () => 60000, () => ({ mode: "usage", baseUrl: "https://ai.ideatech.info/" }));
+    await service.refresh();
+    assert.equal(service.snapshot().status, "ok");
+    assert.ok(Math.abs(service.snapshot().total - 44.549 / USAGE_CENTS_TO_UNIT) < 1e-12, "cents → USD units");
+    assert.equal(service.snapshot().currency, "USD");
+    assert.equal(service.snapshot().mode, "usage");
+    assert.equal(requested.length, 1);
+    assert.equal(requested[0], "https://ai.ideatech.info/v1/dashboard/billing/usage", "base URL trimmed + usage path");
+
+    // empty base URL falls back to the official default
+    const official = new BalanceService({ get: () => void 0 }, () => 60000, () => ({ mode: "balance", baseUrl: "" }));
+    await official.refresh();
+    assert.equal(requested[1], DEFAULT_BASE_URL + "/user/balance");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalEnv === void 0) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalEnv;
+  }
+});
+
+await ok("balance: malformed usage response degrades to failed", async () => {
+  const { BalanceService } = await import("../lib/balance.js");
+  const originalFetch = globalThis.fetch;
+  const originalEnv = process.env.DEEPSEEK_API_KEY;
+  try {
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ object: "list" }) });
+    process.env.DEEPSEEK_API_KEY = "sk-proxy";
+    const service = new BalanceService({ get: () => void 0 }, () => 60000, () => ({ mode: "usage", baseUrl: "https://ai.ideatech.info" }));
+    await service.refresh();
+    assert.equal(service.snapshot().status, "failed");
+    assert.equal(service.snapshot().mode, "usage");
   } finally {
     globalThis.fetch = originalFetch;
     if (originalEnv === void 0) delete process.env.DEEPSEEK_API_KEY;
