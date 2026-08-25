@@ -250,7 +250,8 @@ await ok("Config schema resolves defaults for an empty section", async () => {
   assert.deepEqual(resolved.priceOverrides, {});
 });
 await ok("Config schema resolves a full user section", async () => {
-  const { Config } = await import("../lib/index.js");
+  const { Config, inject } = await import("../lib/index.js");
+  assert.deepEqual([...inject].sort(), ["credentials", "sessionProjections", "timer"]);
   const resolved = Config({
     showBalance: false,
     refreshInterval: 120,
